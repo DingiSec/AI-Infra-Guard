@@ -26,8 +26,10 @@ Agent 可以自动调用工具完成任务。
 
 import argparse
 import asyncio
+import json
 import os
 import sys
+import time
 
 from agent.agent import Agent
 from utils import config
@@ -95,6 +97,12 @@ def parse_args():
 
     parser.add_argument("--language", default="zh", choices=["zh", "en"], help="Output language")
 
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="结果输出文件路径（默认: ./results/<时间戳>.json）",
+    )
+
     return parser.parse_args()
 
 
@@ -160,11 +168,20 @@ async def main():
         language=args.language,
         headers=headers,
     )
+    output_path = args.output or f"./results/{time.strftime('%Y-%m-%d-%H-%M-%S')}.json"
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
+    def save_result(result: dict):
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        logger.info(f"结果已保存至: {output_path}")
+
     try:
         if args.server_url:
             logger.info(f"Server mode enabled with URL: {args.server_url}")
             dynamic_results = await agent.dynamic_analysis(prompt)
             logger.info(f"Dynamic analysis results:\n{dynamic_results}")
+            save_result(dynamic_results)
         else:
             # 验证项目路径
             if not os.path.exists(args.repo):
@@ -178,6 +195,7 @@ async def main():
             logger.info(f"Starting scan on: {args.repo}")
             result = await agent.scan(args.repo, prompt)
             logger.info(f"Scan completed successfully:\n\n {result}")
+            save_result(result)
     except KeyboardInterrupt:
         print("\n\nTask interrupted by user.")
         logger.warning("Task interrupted by user")
