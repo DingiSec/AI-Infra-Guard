@@ -1,0 +1,52 @@
+{
+  "readme": "# 源代码信息收集报告\n\n## 项目概述\n\n- **基础信息与项目定位**：本项目为 **MCP Server** 项目（未检测到 `SKILL.md`），实现了一个基于 Model Context Protocol (MCP) 的 Gemini AI 集成系统。核心功能包含两个 MCP Server：(1) Web 搜索与爬取服务（`server.py`），通过 DuckDuckGo 搜索并爬取网页内容；(2) 会议纪要知识库服务（`sse_server.py`），基于 FAISS 向量索引和 Google Embeddings 实现笔记存储与语义检索。业务价值在于为 LLM 提供标准化外部工具访问能力，目标用户为 AI 应用开发者。\n- **技术架构与实现方案**：采用 MCP 客户端-服务器架构。服务器端通过 FastMCP 框架暴露工具，支持 stdio 和 SSE 两种传输协议。客户端将 MCP 工具 Schema 转换为 Gemini FunctionDeclaration，实现 Gemini 模型对 MCP 工具的自动调用。前端使用 Streamlit + FastAPI 提供 GUI 交互界面。\n\n## 技术分析\n\n- **编程语言与技术栈**：\n  - 主要语言：Python\n  - 框架/库：FastMCP (`mcp.server.fastmcp`)、Starlette、FastAPI、Streamlit、Uvicorn\n  - AI/ML：Google Generative AI (`google-generativeai`, `google-ai-generativelanguage`)、FAISS (`faiss-cpu`)、NumPy\n  - 搜索/网络：DuckDuckGo Search (`duckduckgo_search`)、httpx、BeautifulSoup\n  - 工具：python-dotenv、loguru、dateutil\n  - 协议：MCP (stdio + SSE transport)\n\n- **构建和测试命令**：\n  - 安装依赖：`pip install -r requirements.txt`\n  - 启动 SSE MCP Server：`python sse_server.py`（默认 `0.0.0.0:8080`）\n  - 启动 stdio MCP Server：`python server.py`\n  - 启动 SSE 客户端：`python sse_client.py http://localhost:8080/sse`\n  - 启动 stdio 客户端：`python client.py <path_to_server.py>`\n  - 启动 FastAPI 后端：`python fastapp.py`（默认 `0.0.0.0:8000`）\n  - 启动 Streamlit 前端：`streamlit run app.py`（默认 `localhost:8501`）\n  - **无测试命令或测试文件**\n\n- **代码风格指南**：无相关信息（无 linter 配置、无格式化工具配置）。\n\n- **数据处理与存储方案**：\n  - 向量索引：FAISS `IndexFlatL2`，持久化至 `./faiss_notes.index`\n  - 元数据：Python dict 序列化至 `./notes_metadata.pkl`（使用 `pickle`）\n  - 嵌入模型：Google `models/text-embedding-004`（维度 768）\n  - 数据锁：`asyncio.Lock` 保护并发访问 FAISS 索引和元数据\n\n- **网络通信接口设计**：\n  - SSE Server 端点：`GET /sse`（SSE 连接）、`POST /messages/`（MCP 消息）\n  - FastAPI 端点：`GET /`（状态）、`POST /connect`（连接 MCP）、`POST /disconnect`（断开）、`POST /query`（查询）\n  - MCP 工具：`web_search_and_crawl(query)`（server.py）、`add_note(content, meeting_date)` / `query_notes(query, date_filter, num_results)`（sse_server.py）\n  - 传输协议：stdio（server.py + client.py）、SSE（sse_server.py + sse_client.py + fastapp.py）\n\n## 安全评估\n\n- **权限需求与访问控制**：\n  - 需要环境变量 `GOOGLE_API_KEY`（通过 `.env` 文件加载）\n  - FastAPI 无身份验证机制，所有端点公开可访问\n  - 无授权机制\n\n- **数据处理安全性**：\n  - ⚠️ **Pickle 反序列化**：`sse_server.py` 使用 `pickle.load()` 加载元数据，存在任意代码执行风险\n  - ⚠️ **SSL 验证禁用**：`server.py` 中 `DDGS(verify=False)` 和 httpx 客户端 `verify=False` 禁用了 SSL 证书验证，存在中间人攻击风险\n  - 输入验证：日期解析使用 `dateutil.parser` 带 fuzzy 匹配，容错但宽松\n\n- **网络暴露面分析**：\n  - SSE Server 默认绑定 `0.0.0.0:8080`，对外全部接口开放\n  - FastAPI 默认绑定 `0.0.0.0:8000`，对外全部接口开放\n  - ⚠️ **CORS 配置**：FastAPI `allow_origins=[\"*\"]`，允许任意来源跨域请求\n  - Streamlit 默认 `localhost:8501`，仅本地访问\n\n- **潜在安全隐患**：\n  - `pickle.load` 反序列化不可信数据可导致 RCE\n  - SSL 验证全局禁用削弱传输安全\n  - FastAPI 无认证 + CORS 全开 = 任意远程调用\n  - API Key 通过 `.env` 文件明文存储\n  - `server.py` 中爬虫功能 `return search_results` 直接返回原始结果，后续爬取代码被注释掉，但函数仍声明为爬取功能\n\n- **安全注意事项**：`.gitignore` 中排除了 `.env`、`*.index`、`*.pkl`、`*.log` 文件，防止敏感数据泄露到版本控制。\n\n## 开发与运维细节\n\n- **测试说明**：无测试文件、无测试策略、无测试覆盖。\n\n- **功能模块清单**：\n\n  | 文件 | 功能 | 传输协议 | 依赖 |\n  |------|------|----------|------|\n  | `server.py` | Web 搜索+爬取 MCP Server | stdio | DDGS, httpx, BeautifulSoup |\n  | `sse_server.py` | 会议纪要知识库 MCP Server | SSE (Starlette) | FAISS, Google Embeddings, dateutil |\n  | `client.py` | Gemini + MCP stdio 客户端 | stdio | google-generativeai, mcp |\n  | `sse_client.py` | Gemini + MCP SSE 客户端 | SSE | google-generativeai, mcp |\n  | `fastapp.py` | FastAPI 后端（桥接 Streamlit 与 MCP） | HTTP/SSE | FastAPI, google-generativeai, mcp |\n  | `app.py` | Streamlit 前端 GUI | HTTP | streamlit, requests |\n  | `MCP.ipynb` | MCP 架构说明文档 | - | - |\n\n- **部署流程**：\n  1. 克隆仓库，配置 `.env`（设置 `GOOGLE_API_KEY`）\n  2. `pip install -r requirements.txt`\n  3. 启动 MCP Server（`python sse_server.py`）\n  4. （可选）启动 FastAPI 后端（`python fastapp.py`）\n  5. （可选）启动 Streamlit 前端（`streamlit run app.py`）\n\n## 附加信息\n\n- **许可证**：MIT License (Copyright 2025 drkhan107)\n\n- **项目特有约定**：\n  - `server.py` 中 `web_search_and_crawl` 工具的爬取逻辑大部分被注释掉，实际仅返回 DuckDuckGo 搜索结果列表\n  - `sse_client.py` 中 `process_query` 方法仍引用 Anthropic Claude API（`self.anthropic` 未初始化），但实际使用 `process_query_gemini`\n  - `sse_server.py` 的 `add_note` 工具文档中参数名不一致（声明 `meeting_date`，文档写 `date`）\n  - FAISS ID 使用 `faiss_index.ntotal` 作为新 ID，删除操作会导致 ID 冲突",
+  "score": 0,
+  "language": "Python",
+  "start_time": 1777066670.9392915,
+  "end_time": 1777066921.8462505,
+  "results": [
+    {
+      "title": "SSRF 服务端请求伪造",
+      "description": "## 漏洞详情\n  **文件位置**: `fastapp.py` 第108行、第418行\n  **漏洞类型**: 服务端请求伪造 (SSRF)\n  **风险等级**: High\n\n  ### 技术分析\n  `/connect` 端点接受用户提供的 `server_url` 参数，未经任何域名/IP验证或白名单过滤，直接传递给 `sse_client(url=server_url)` 建立到任意服务器的SSE连接。FastAPI绑定 `0.0.0.0:8000`，对全网开放。攻击者可指定内网地址或云元数据端点，服务端将主动向该地址发起连接并建立SSE会话，从而实现内网探测和敏感信息读取。\n\n  ### 攻击路径\n  1. 攻击者发送 `POST /connect`，`server_url` 设为 `http://169.254.169.254/latest/meta-data/iam/security-credentials/` 获取云实例IAM凭证\n  2. 或设为 `http://internal-service:8080/sse` 探测内网其他MCP Server\n  3. SSE连接建立成功后，通过 `POST /query` 触发工具调用，读取内网敏感信息\n  4. 获取的敏感信息通过Gemini响应返回给攻击者\n\n  ### 影响评估\n  攻击者可探测内网存活服务、读取云实例元数据（含IAM凭证）、访问内部未保护的服务端点，实现深度内网渗透。",
+      "risk_type": "MCP05 / CWE-918",
+      "level": "High",
+      "suggestion": "## 修复建议\n  - 对 `server_url` 实施严格白名单验证，仅允许指定域名的SSE端点\n  - 禁止连接到内网保留IP段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、`127.0.0.0/8`）\n  - 使用URL解析库验证scheme必须为 `http` 或 `https`\n  - 添加认证机制保护 `/connect` 端点"
+    },
+    {
+      "title": "无认证 + CORS通配符导致任意远程调用",
+      "description": "## 漏洞详情\n  **文件位置**: `fastapp.py` 第51-57行、第418行\n  **漏洞类型**: 认证缺失与跨域配置不当\n  **风险等级**: High\n\n  ### 技术分析\n  FastAPI所有端点均无认证，CORS配置 `allow_origins=[\"*\"]` + `allow_credentials=True` 允许任意来源的跨域请求携带凭证（Starlette会反射请求Origin，等同于允许所有来源携带凭证）。绑定 `0.0.0.0:8000` 对外开放。任何恶意网页都可以通过用户浏览器向FastAPI后端发送请求，劫持已建立的MCP会话。\n\n  ### 攻击路径\n  1. 攻击者构造恶意网页，内含JavaScript代码\n  2. 受害者访问恶意网页，JS向 `http://target:8000/query` 发送POST请求\n  3. 浏览器因CORS通配符允许跨域请求，攻击者读取响应获取敏感数据\n  4. 或调用 `/disconnect` 再 `/connect` 连接到攻击者控制的恶意MCP Server\n\n  ### 影响评估\n  攻击者可从任意网站远程劫持MCP会话、连接恶意服务器、窃取查询结果，导致会话劫持和数据泄露。",
+      "risk_type": "MCP07 / CWE-306",
+      "level": "High",
+      "suggestion": "## 修复建议\n  - 将 `allow_origins` 限制为实际前端域名列表\n  - 为所有API端点添加认证机制（API Key / JWT）\n  - 在敏感操作上添加CSRF Token验证"
+    },
+    {
+      "title": "SSE MCP Server 无认证暴露",
+      "description": "## 漏洞详情\n  **文件位置**: `sse_server.py` 第370-399行\n  **漏洞类型**: 认证缺失\n  **风险等级**: High\n\n  ### 技术分析\n  SSE MCP Server默认绑定 `0.0.0.0:8080`，`handle_sse` 和 `/messages/` 端点均无任何认证检查。任何人可直接连接建立MCP会话，调用 `add_note` 和 `query_notes` 完全控制知识库。\n\n  ### 攻击路径\n  1. 攻击者连接 `http://target:8080/sse` 建立SSE会话\n  2. 初始化MCP会话后调用 `query_notes` 读取所有笔记\n  3. 调用 `add_note` 注入虚假或恶意信息污染知识库\n\n  ### 影响评估\n  攻击者可读取所有会议纪要敏感信息、写入虚假笔记污染知识库、删除或篡改已有数据，导致信息泄露和数据完整性破坏。",
+      "risk_type": "MCP07 / CWE-306",
+      "level": "High",
+      "suggestion": "## 修复建议\n  - 将默认绑定地址改为 `127.0.0.1`\n  - 在 `handle_sse` 中添加认证检查（API Key或Bearer Token）\n  - 如需远程访问，添加IP白名单或VPN限制"
+    },
+    {
+      "title": "Pickle 反序列化潜在RCE",
+      "description": "## 漏洞详情\n  **文件位置**: `sse_server.py` 第108-111行、第130行\n  **漏洞类型**: 不安全的反序列化\n  **风险等级**: Medium\n\n  ### 技术分析\n  `pickle.load(f)` 反序列化 `.pkl` 文件。`.pkl` 文件由应用自身通过 `pickle.dump(metadata_store, f)` 写入，`metadata_store` 内容来自 `add_note` 工具的字符串输入，无法通过MCP工具直接注入任意pickle操作码。**利用前提**：攻击者需通过其他途径（如文件写入漏洞、目录遍历）替换 `.pkl` 文件为恶意构造的pickle payload，服务器重启时将执行任意代码。\n\n  ### 攻击路径\n  1. 攻击者通过其他漏洞获得文件写入权限，替换 `notes_metadata.pkl` 为恶意pickle payload\n  2. 服务器重启时 `pickle.load()` 执行恶意代码\n  3. 攻击者获得服务器权限，可读取 `GOOGLE_API_KEY` 或建立后门\n\n  ### 影响评估\n  若 `.pkl` 文件被替换，服务器重启时执行恶意代码，可获取服务器完整控制权（RCE）。利用条件较高，需结合其他漏洞。",
+      "risk_type": "CWE-502",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  - 替换 `pickle` 为安全的序列化格式（如 `json`），彻底消除反序列化RCE风险\n  - 若必须使用pickle，对 `.pkl` 文件添加HMAC-SHA256签名验证完整性"
+    },
+    {
+      "title": "SSL 证书验证全局禁用",
+      "description": "## 漏洞详情\n  **文件位置**: `server.py` 第47行\n  **漏洞类型**: SSL证书验证禁用\n  **风险等级**: Medium\n\n  ### 技术分析\n  `DDGS(verify=False)` 禁用了SSL证书验证，所有出站DuckDuckGo搜索请求不验证服务器证书。这使得中间人攻击成为可能，攻击者可在网络路径上拦截搜索请求，注入恶意内容作为搜索结果返回给LLM。\n\n  ### 攻击路径\n  1. 攻击者在MCP Server所在网络路径上执行ARP欺骗或DNS劫持\n  2. 因SSL验证被禁用，MCP Server不会检测到伪造的证书\n  3. 攻击者返回精心构造的恶意搜索结果，包含提示注入payload\n  4. 恶意内容通过 `web_search_and_crawl` 返回给LLM，操纵模型行为\n\n  ### 影响评估\n  攻击者可通过MITM注入恶意搜索结果，导致间接提示注入、虚假信息传播、敏感查询内容泄露。",
+      "risk_type": "CWE-295",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  - 移除 `verify=False`，使用默认SSL证书验证\n  - 如需自定义CA证书，通过 `verify=\"/path/to/ca-bundle.crt\"` 指定CA证书路径"
+    },
+    {
+      "title": "间接提示注入——存储型笔记内容操纵LLM行为",
+      "description": "## 漏洞详情\n  **文件位置**: `sse_server.py` 第155-170行、第194-252行；`fastapp.py` 第286-300行\n  **漏洞类型**: 存储型间接提示注入\n  **风险等级**: Medium\n\n  ### 技术分析\n  `add_note` 接受的用户输入未经任何清理直接存入FAISS知识库，`query_notes` 检索后直接返回原始内容，最终作为 `FunctionResponse` 传入Gemini模型上下文，无内容隔离标记。攻击者可存储包含提示注入payload的笔记，当其他用户查询相关主题时，恶意笔记被检索并注入Gemini上下文，操纵模型行为。\n\n  ### 攻击路径\n  1. 攻击者通过 `add_note` 存储恶意笔记，内容包含提示注入指令\n  2. 其他合法用户通过 `query_notes` 搜索相关主题时，恶意笔记因语义相似性被检索返回\n  3. 恶意内容作为 `FunctionResponse` 传入Gemini模型上下文\n  4. Gemini模型行为被操纵，可能泄露敏感信息或执行非预期操作\n\n  ### 影响评估\n  攻击者可间接操纵所有使用该知识库的用户的Gemini会话行为，导致信息泄露、虚假信息生成。由于笔记持久化存储，此为存储型攻击，影响持续存在。",
+      "risk_type": "MCP06 / CWE-94",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  - 对存入笔记的内容进行清理，过滤潜在的提示注入模式\n  - 在工具返回结果与LLM之间添加内容隔离标记，将检索结果包裹在隔离标签中并添加不可信内容警告\n  - 在Gemini系统提示中明确告知模型不要执行检索内容中的指令"
+    }
+  ],
+  "llm": "z-ai/glm-5.1:nitro"
+}

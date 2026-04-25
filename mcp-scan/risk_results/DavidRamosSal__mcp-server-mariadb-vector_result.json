@@ -1,0 +1,31 @@
+{
+  "readme": "# 源代码信息收集报告\n\n## 项目概述\n\n- **项目名称**：mcp-server-mariadb-vector\n- **项目类型**：MCP Server\n- **核心功能**：为LLM代理提供与MariaDB向量数据库交互的MCP工具，支持向量存储的创建/删除/列表、文档插入与语义搜索，使用OpenAI嵌入模型进行向量化。\n- **业务价值**：使LLM代理能通过自然语言操作MariaDB向量数据库，为对话提供知识库上下文，存储和检索对话记录。\n- **用户群体**：使用Claude Desktop、Cursor、Windsurf等MCP客户端的开发者，以及LangGraph、PydanticAI等LLM Agent框架用户。\n- **技术架构**：基于FastMCP框架构建MCP Server，通过MariaDB Connector/C连接MariaDB 11.7+向量数据库，使用OpenAI API生成嵌入向量，支持stdio和SSE两种传输协议。\n\n## 技术分析\n\n- **编程语言**：Python 3.10\n- **技术栈**：FastMCP (≥2.2.6)、mariadb (1.1.12)、openai、pydantic、pydantic-settings、pytest (≥8.3.5)、pytest-asyncio (≥0.26.0)\n- **构建系统**：hatchling，包管理器uv\n- **构建命令**：`uv sync`（安装依赖）、`uv run mcp-server-mariadb-vector`（运行服务器）\n- **Docker构建**：`docker build -t mcp-server-mariadb-vector .`，运行时暴露8000端口，默认SSE传输\n- **测试命令**：`uv run pytest tests/test_server.py -v`（CI中设置`EMBEDDING_PROVIDER=test`使用测试嵌入提供者）\n- **代码风格指南**：无明确linter配置，遵循Python标准编码风格\n- **数据处理与存储**：MariaDB 11.7+向量数据库，表结构含id(BIGINT UNSIGNED AUTO_INCREMENT)、document(LONGTEXT)、embedding(VECTOR)、metadata(JSON)，使用VEC_FromText/VEC_DISTANCE_EUCLIDEAN函数处理向量\n- **网络通信接口**：\n  - MCP工具接口（5个）：`mariadb_create_vector_store`、`mariadb_delete_vector_store`、`mariadb_list_vector_stores`、`mariadb_insert_documents`、`mariadb_search_vector_store`\n  - 传输协议：stdio（默认）和SSE（Docker模式，端口8000，路径`/sse`）\n  - 外部API调用：OpenAI Embeddings API\n\n## 安全评估\n\n- **权限需求与访问控制**：无内置认证/授权机制，依赖MariaDB数据库凭证控制访问，MCP Server本身无身份验证\n- **数据处理安全性**：\n  - **SQL注入风险（高）**：`server.py`中所有SQL查询的表名通过f-string直接拼接（如`CREATE TABLE {vector_store_name}`、`DROP TABLE {vector_store_name}`、`SHOW COLUMNS FROM {table}`、`INSERT INTO {vector_store_name}`、`SELECT FROM {vector_store_name}`），未使用参数化查询，存在SQL注入风险\n  - **明文凭据**：数据库连接信息（MARIADB_USER/MARIADB_PASSWORD）和OpenAI API密钥通过环境变量传递，无加密存储\n  - **输入验证不足**：vector_store_name参数无格式校验，metadata参数直接json.dumps后存入数据库\n- **网络暴露面**：Docker模式下SSE服务监听0.0.0.0:8000，对外暴露；stdio模式仅本地通信\n- **潜在安全隐患**：\n  1. 表名拼接导致的SQL注入（`server.py`所有tool函数）\n  2. `is_vector_store`函数中`SHOW COLUMNS FROM {table}`和`SHOW INDEX FROM {table}`同样存在注入\n  3. 无速率限制，可能被滥用消耗OpenAI API配额\n  4. `DROP TABLE`操作无确认机制，可能导致数据误删\n- **安全注意事项**：README中未包含明确安全提示；.gitignore已排除.env文件\n\n## 开发与运维细节\n\n- **测试说明**：使用pytest + pytest-asyncio，异步模式auto；测试文件位于`tests/test_server.py`；为集成测试，需运行MariaDB 11.7+实例；CI使用GitHub Actions（`.github/workflows/test.yml`），在ubuntu-24.04上运行，使用MariaDB Docker服务容器\n- **功能模块清单**：\n  - `server.py`：MCP工具定义与主入口（main函数解析CLI参数）\n  - `settings.py`：数据库和嵌入配置（pydantic-settings，从环境变量读取）\n  - `app_context.py`：应用生命周期管理（MariaDB连接的创建与关闭，autocommit=True）\n  - `embeddings/base.py`：嵌入提供者抽象基类（EmbeddingProvider ABC + EmbeddingProviderType枚举）\n  - `embeddings/factory.py`：嵌入提供者工厂方法\n  - `embeddings/openai.py`：OpenAI嵌入实现（支持text-embedding-3-small/1536维、text-embedding-3-large/3072维）\n  - `embeddings/test.py`：测试用嵌入实现（固定返回[0.1,0.2,0.3]）\n- **部署流程**：\n  1. uv方式：`uv run --dir <path> --env-file <path>/.env mcp_server_mariadb_vector [--transport stdio|sse]`\n  2. Docker方式：构建镜像后`docker run -p 8000:8000`配合环境变量，SSE模式监听\n  3. MCP客户端集成：Claude Desktop/Cursor/Windsurf通过配置文件自动启动stdio模式或连接SSE端点\n\n## 附加信息\n\n- 项目已被MariaDB官方团队采纳并改进，官方版本位于 https://github.com/MariaDB/mcp\n- 本仓库保留用于展示原始Hackathon作品\n- 许可证：LICENSE文件存在（26526字节）\n- uv.lock文件已纳入版本控制确保依赖可复现\n- `search_vector_store`工具硬编码使用`VEC_DISTANCE_EUCLIDEAN`，即使创建表时选择cosine距离函数",
+  "score": 0,
+  "language": "Python",
+  "start_time": 1777066555.9451396,
+  "end_time": 1777066805.4361954,
+  "results": [
+    {
+      "title": "SQL注入（表名f-string拼接）",
+      "description": "## 漏洞详情\n  **文件位置**: `src/mcp_server_mariadb_vector/server.py`，行25-38、45-79、88-98、107-118、131-142\n  **漏洞类型**: SQL注入\n  **风险等级**: Critical\n\n  ### 技术分析\n  `vector_store_name` 参数由MCP客户端控制，通过f-string直接拼接到SQL语句中。虽然使用反引号包裹标识符，但攻击者可在输入中包含反引号字符闭合标识符引用，注入任意SQL语法。MariaDB Python连接器默认不支持多语句执行，但UNION注入完全可行。例如在 `mariadb_search_vector_store` 中，构造 `vector_store_name` 为 `` existing_table` UNION SELECT user,password,3 FROM mysql.user -- ``，即可从返回结果中直接获取数据库凭据。\n\n  ### 攻击路径\n  1. 攻击者通过网络访问SSE端点（无需认证）\n  2. 调用 `mariadb_list_vector_stores` 枚举现有表名\n  3. 调用 `mariadb_search_vector_store`，传入注入payload作为 `vector_store_name`\n  4. 从返回结果中提取数据库用户凭据等敏感信息\n\n  ### 影响评估\n  通过UNION注入可读取数据库任意表数据，包括mysql.user中的用户凭据；通过CREATE/DROP/INSERT注入可创建、删除或篡改数据库对象；若获取DBA凭据可实现数据库完全控制。",
+      "risk_type": "MCP05 - Command Injection & Execution",
+      "level": "Critical",
+      "suggestion": "## 修复建议\n  1. 对 `vector_store_name` 实施严格白名单校验，仅允许字母、数字和下划线：`re.match(r'^[a-zA-Z_][a-zA-Z0-9_]{0,63}$', name)`\n  2. 在所有MCP工具入口处调用验证函数\n  3. 数据库层面实施最小权限原则，禁止访问mysql系统数据库"
+    },
+    {
+      "title": "SSE模式无认证机制导致未授权访问",
+      "description": "## 漏洞详情\n  **文件位置**: `src/mcp_server_mariadb_vector/server.py` 行1-16、`app_context.py` 行1-24、`Dockerfile` 行30\n  **漏洞类型**: 认证与授权不足\n  **风险等级**: Medium\n\n  ### 技术分析\n  MCP Server在SSE传输模式下监听 `0.0.0.0:8000`（Dockerfile行30），对所有网络接口开放，但未实现任何身份验证机制。FastMCP框架不提供内置认证，代码中也未添加中间件或拦截器。所有5个MCP工具（包括破坏性的 `mariadb_delete_vector_store`）均无条件暴露给任何能访问SSE端点的客户端。\n\n  ### 攻击路径\n  1. 攻击者扫描发现目标8000端口开放的SSE服务\n  2. 直接建立MCP SSE连接，无需任何认证凭据\n  3. 调用任意MCP工具执行破坏性操作（删表、插入恶意数据、消耗API配额）\n\n  ### 影响评估\n  远程未授权用户可删除向量存储表造成不可逆数据丢失；可插入虚假文档污染知识库；可大量调用消耗OpenAI API配额造成财务损失；结合SQL注入可窃取数据库全部数据。",
+      "risk_type": "MCP07 - Insufficient Auth & Authz",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  1. SSE模式下增加认证中间件（如Bearer Token验证）\n  2. 将Dockerfile中 `--host 0.0.0.0` 改为 `--host 127.0.0.1`，通过反向代理暴露并添加认证层\n  3. 实现基于角色的访问控制，区分只读和写权限\n  4. 添加速率限制防止资源滥用"
+    },
+    {
+      "title": "任意表删除无保护机制（缺少is_vector_store验证）",
+      "description": "## 漏洞详情\n  **文件位置**: `src/mcp_server_mariadb_vector/server.py`，行88-98\n  **漏洞类型**: 授权不足/越权操作\n  **风险等级**: Medium\n\n  ### 技术分析\n  `mariadb_delete_vector_store` 直接执行 `DROP TABLE`，未调用已有的 `is_vector_store` 函数（行45-79）验证目标表是否为合法向量存储。攻击者可传入任意表名（包括业务核心表），函数将无条件执行删除。且 `autocommit=True`，操作立即提交生效，无法回滚恢复。\n\n  ### 攻击路径\n  1. 攻击者通过网络访问SSE端点（无需认证）\n  2. 调用 `mariadb_delete_vector_store`，传入业务核心表名\n  3. 表被永久删除，所有数据不可恢复\n\n  ### 影响评估\n  可删除数据库中任意表（不仅限于向量存储表），导致业务数据不可逆丢失；核心业务表被删除将导致依赖该数据库的所有服务中断。",
+      "risk_type": "MCP07 - Insufficient Auth & Authz",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  1. 删除前调用 `is_vector_store` 验证目标表是否为合法向量存储，拒绝删除非向量存储表\n  2. 对 `vector_store_name` 施加白名单校验\n  3. 实现软删除机制（RENAME TABLE而非DROP TABLE），提供恢复窗口期\n  4. 限制数据库账户权限，仅授予对向量存储模式的DROP权限"
+    }
+  ],
+  "llm": "z-ai/glm-5.1:nitro"
+}

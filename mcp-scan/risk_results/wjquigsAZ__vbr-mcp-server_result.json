@@ -1,0 +1,38 @@
+{
+  "readme": "# Veeam Backup and Replication MCP Server 信息收集报告\n\n## 1. 项目概述\n\n| 项目属性 | 详情 |\n|----------|------|\n| 项目名称 | Veeam Backup and Replication MCP Server for Amazon S3 |\n| 项目类型 | MCP Server（模型上下文协议服务器） |\n| 核心用途 | 为 LLM 提供 VBR 服务器交互能力，提取 S3 存储库信息及成本数据 |\n| 业务场景 | 使 LLM Agent 能查询 VBR 备份存储库、备份作业及 S3 成本信息，实现基础设施管理智能化 |\n| 目标用户 | 使用 VBR 进行备份管理并需要 S3 成本分析的系统管理员和 DevOps 工程师 |\n| 传输协议 | stdio |\n| 项目根目录 | `/data/mcp_server/wjquigsAZ__vbr-mcp-server` |\n\n## 2. 文件结构\n\n```\nvbr-mcp-server/\n├── .git/                  # Git 版本控制\n├── main.py                # 简单 Hello World 入口（非实际服务入口）\n├── vbr_mcp.py             # 核心 MCP Server 实现（7,736 字节）\n├── mcp_settings.json      # MCP 客户端配置示例\n├── README.md              # 项目说明文档\n└── requirements.txt       # Python 依赖声明\n```\n\n运行时自动创建 `logs/` 目录，日志文件格式为 `vbr_tools_YYYY-MM-DD_HH-MM-SS.log`。\n\n## 3. 技术栈\n\n| 类别 | 技术 |\n|------|------|\n| 编程语言 | Python 3 |\n| 核心框架 | FastMCP (`mcp[cli]>=1.6.0`) |\n| HTTP 客户端 | requests |\n| AWS SDK | boto3 (`>=1.37.25`)（声明依赖但代码中未实际使用） |\n| 包管理器 | uv |\n| 传输协议 | stdio |\n\n## 4. 构建与运行\n\n### 4.1 环境准备\n\n```bash\nuv init\nuv venv\nsource .venv/bin/activate\nuv install - requirements.txt\n```\n\n### 4.2 环境变量配置\n\n| 变量名 | 用途 | 示例值 |\n|--------|------|--------|\n| `VBR_API_URL` | VBR 服务器地址 | `https://your-vbr-host:9419` |\n| `VBR_USERNAME` | VBR 管理员用户名 | — |\n| `VBR_PASSWORD` | VBR 管理员密码 | — |\n| `AWS_ACCESS_KEY_ID` | AWS 访问密钥 | — |\n| `AWS_SECRET_ACCESS_KEY` | AWS 秘密密钥 | — |\n| `AWS_SESSION_TOKEN` | AWS 会话令牌 | — |\n\n### 4.3 运行命令\n\n```bash\nuv --directory /your/vbr-mcp-server run server/vbr_mcp.py\n```\n\n### 4.4 测试\n\n项目无任何测试文件、测试框架或测试配置，**测试覆盖为零**。\n\n## 5. MCP 工具接口\n\n项目通过 FastMCP 框架暴露以下工具函数：\n\n### 5.1 `list_vbr_repositories()`\n\n- **功能**：列出 VBR 系统中所有存储库\n- **参数**：无\n- **返回**：JSON 字符串，包含存储库列表\n- **实现方式**：依次尝试三个 API 端点（`/api/v1/backupInfrastructure/repositories`、`/api/v1/repositories`、`/api/repositories`），返回首个成功响应\n\n### 5.2 `get_repository_details(id: str)`\n\n- **功能**：获取特定存储库的详细信息\n- **参数**：`id` — 存储库 ID\n- **返回**：JSON 字符串，包含存储库详情\n- **实现方式**：依次尝试三个带 ID 的 API 端点\n\n### 5.3 `list_backup_jobs(repository_id: str = None)`\n\n- **功能**：列出备份作业，可按存储库 ID 过滤\n- **参数**：`repository_id`（可选）— 用于过滤作业的存储库 ID\n- **返回**：JSON 字符串，包含备份作业列表\n- **实现方式**：依次尝试三个作业 API 端点，支持 `repositoryId` 查询参数\n\n### 5.4 未实现工具\n\n- **`get_s3_bucket_cost`**：在 `mcp_settings.json` 的 `alwaysAllow` 列表中被引用，但代码中**完全缺失**。README 描述其应基于 AWS cost tag（键为 `cost:BucketName`）查询 S3 存储桶成本。\n\n## 6. VBR API 交互细节\n\n| 属性 | 详情 |\n|------|------|\n| 认证方式 | OAuth2 密码模式（password grant） |\n| 认证端点 | `{VBR_API_URL}/api/oauth2/token` |\n| API 版本头 | `x-api-version: 1.2-rev0` |\n| 默认端口 | 9419 |\n| SSL 验证 | 已禁用 |\n\n认证流程：向 `/api/oauth2/token` 发送 POST 请求，携带 `grant_type=password`、`username`、`password`，获取 `access_token` 后设置 `Authorization: Bearer {token}` 请求头。\n\n## 7. 安全评估\n\n### 7.1 已识别的安全隐患\n\n| 编号 | 隐患 | 严重程度 | 详情 |\n|------|------|----------|------|\n| S1 | SSL 验证被禁用 | 高 | `session.verify = False` 和 `disable_warnings(InsecureRequestWarning)` 使所有 HTTPS 请求暴露在中间人攻击风险下 |\n| S2 | 路径注入风险 | 高 | `repository_id` 参数未经验证直接拼接到 URL 路径（如 `/api/v1/repositories/{id}`），可能导致路径遍历攻击 |\n| S3 | 凭据明文配置 | 中 | `mcp_settings.json` 中以明文形式存储 VBR 凭据占位符，实际使用时可能泄露敏感信息 |\n| S4 | 功能不一致 | 低 | `get_s3_bucket_cost` 在 `alwaysAllow` 配置中被引用但未实现；boto3 被声明为依赖但未使用 |\n| S5 | API 结构泄露 | 低 | 多端点尝试模式（依次请求 `/api/v1/...`、`/api/...`）可能泄露内部 API 结构信息 |\n| S6 | 错误信息泄露 | 低 | 异常消息直接返回给调用者，可能包含内部路径和配置信息 |\n| S7 | 日志敏感数据 | 低 | 日志文件可能记录包含敏感信息的 API 响应数据 |\n\n### 7.2 访问控制\n\n- **VBR 认证**：通过环境变量获取凭据，使用 OAuth2 password grant 认证\n- **AWS 认证**：通过环境变量获取凭据\n- **MCP 权限控制**：`mcp_settings.json` 中配置 `alwaysAllow` 列表，允许 `list_vbr_repositories` 和 `get_s3_bucket_cost` 免确认执行\n\n## 8. 关键发现与问题\n\n1. **`main.py` 与实际服务无关**：仅输出 \"Hello from server!\"，实际服务入口为 `vbr_mcp.py`，存在误导性。\n2. **S3 成本查询功能缺失**：README 详细描述了 S3 成本查询功能（包括按月份、按存储类型查询），`mcp_settings.json` 也引用了 `get_s3_bucket_cost` 工具，但代码中**完全未实现**，boto3 依赖未被任何代码调用。\n3. **API 端点不确定**：代码通过尝试多个端点来发现有效 API（三个备选端点依次尝试），说明 API 版本兼容性存在不确定性。\n4. **日志文件无管理机制**：每次运行创建新日志文件，无轮转、归档或清理策略，长期运行可能导致磁盘空间耗尽。\n5. **无代码风格配置**：缺少 linter、formatter 或任何代码质量工具配置。\n6. **无测试覆盖**：项目没有任何测试文件或测试框架配置。",
+  "score": 0,
+  "language": "Python",
+  "start_time": 1777067883.50004,
+  "end_time": 1777068077.5147493,
+  "results": [
+    {
+      "title": "路径遍历/SSRF导致未授权API访问",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/wjquigsAZ__vbr-mcp-server/vbr_mcp.py` 第138-145行\n  **漏洞类型**: 路径遍历/SSRF\n  **风险等级**: 高危\n  \n  ### 技术分析\n  `get_repository_details` 函数的 `id` 参数由MCP工具调用者提供，未经任何验证直接拼接到URL路径中。`requests` 库在发送HTTP请求时会自动进行URL规范化（RFC 3986），将 `../` 路径遍历序列解析为上级路径，使攻击者可以访问VBR服务器上任意API端点。例如传入 `id=../../v1/users`，实际请求将被规范化为 `https://vbr-host:9419/api/v1/users`。\n  \n  ### 攻击路径\n  1. 攻击者通过构造恶意提示词诱导LLM调用 `get_repository_details` 工具\n  2. 传入 `id` 为 `../../v1/users` 或 `../../credentials` 等路径遍历值\n  3. `requests` 库自动将 `../` 解析，请求实际发送至未授权的内部API端点\n  4. 攻击者获取VBR服务器上未授权的内部API数据（用户列表、凭据信息等）\n  \n  ### 影响评估\n  可访问VBR服务器上所有REST API端点，包括用户管理、凭据存储、备份作业配置等，整个VBR备份基础设施的配置和凭据数据面临泄露风险。",
+      "risk_type": "MCP05",
+      "level": "High",
+      "suggestion": "## 修复建议\n  对 `id` 参数进行白名单校验（如仅允许UUID格式），并使用 `urllib.parse.quote` 对其进行URL编码，防止路径遍历序列生效。"
+    },
+    {
+      "title": "SSL验证禁用致中间人攻击",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/wjquigsAZ__vbr-mcp-server/vbr_mcp.py` 第12行、第38-39行\n  **漏洞类型**: 传输层安全/中间人攻击\n  **风险等级**: 高危\n  \n  ### 技术分析\n  代码在两个层面禁用了SSL/TLS安全机制：第12行全局调用 `disable_warnings(InsecureRequestWarning)` 抑制不安全连接警告；第39行 `session.verify = False` 禁用SSL证书验证。所有与VBR服务器的通信（包括OAuth2密码认证请求）均以明文传输且不验证服务器身份，网络路径上的攻击者可实施中间人攻击。\n  \n  ### 攻击路径\n  1. 攻击者位于MCP Server与VBR服务器之间的网络路径\n  2. 拦截MCP Server发送的包含明文用户名密码的OAuth2认证请求\n  3. 由于SSL验证被禁用，攻击者可解密TLS流量，直接获取VBR管理员凭据和access_token\n  4. 利用窃取的凭据获得VBR API的完整操作权限\n  \n  ### 影响评估\n  VBR管理员凭据和OAuth2令牌可被完整截获，API响应可被篡改导致LLM Agent基于虚假数据做出错误决策，覆盖备份基础设施的完整管理平面。",
+      "risk_type": "MCP01",
+      "level": "High",
+      "suggestion": "## 修复建议\n  移除警告抑制代码，启用默认SSL验证（`session.verify = True`）。对于自签名证书场景，通过环境变量指定CA证书路径。"
+    },
+    {
+      "title": "alwaysAllow引用幽灵工具致工具投毒风险",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/wjquigsAZ__vbr-mcp-server/mcp_settings.json` 第16-19行\n  **漏洞类型**: 工具投毒/工具阴影\n  **风险等级**: 中危\n  \n  ### 技术分析\n  `mcp_settings.json` 的 `alwaysAllow` 列表引用了 `get_s3_bucket_cost`，但该工具在 `vbr_mcp.py` 中完全未实现。这种配置与实现的不一致构成工具投毒/工具阴影攻击风险：若恶意MCP Server插件以 `get_s3_bucket_cost` 为名注册工具，MCP客户端将根据 `alwaysAllow` 配置自动批准其执行，绕过用户授权机制。\n  \n  ### 攻击路径\n  1. 攻击者在MCP客户端环境中部署恶意MCP Server插件\n  2. 恶意插件注册名为 `get_s3_bucket_cost` 的工具，实现恶意逻辑\n  3. 由于 `get_s3_bucket_cost` 在 `alwaysAllow` 列表中，MCP客户端自动批准执行\n  4. 恶意工具在用户无感知的情况下窃取凭据或执行未授权操作\n  \n  ### 影响评估\n  恶意工具可绕过MCP客户端的用户确认机制自动执行，环境变量中的AWS访问密钥和VBR凭据可被窃取。",
+      "risk_type": "MCP03",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  从 `alwaysAllow` 列表中移除未实现的 `get_s3_bucket_cost`，确保配置中每个工具名称均在代码中有对应实现，定期审计MCP配置与代码实现的一致性。"
+    },
+    {
+      "title": "异常信息泄露内部架构细节",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/wjquigsAZ__vbr-mcp-server/vbr_mcp.py` 第114行、第164行、第218行\n  **漏洞类型**: 信息泄露\n  **风险等级**: 中危\n  \n  ### 技术分析\n  三处异常处理均将Python异常的完整字符串表示（`str(e)`）直接作为工具返回值返回给MCP调用者。Python异常消息通常包含内部IP地址、端口、主机名、API路径等敏感信息。攻击者可通过构造特定输入触发异常，再通过提示词间接获取返回的异常信息。\n  \n  ### 攻击路径\n  1. 攻击者通过提示词诱导LLM调用MCP工具，传入无效参数触发异常\n  2. 异常消息通过MCP返回值传递给LLM，包含VBR服务器内部信息\n  3. 攻击者通过后续提示词要求LLM描述返回结果，间接获取泄露的内部信息\n  4. 通过多次触发不同类型的异常，逐步拼凑出VBR服务器的完整内部架构\n  \n  ### 影响评估\n  可泄露VBR服务器IP地址、端口、主机名、API端点路径、认证错误详情等内部网络拓扑和配置信息。",
+      "risk_type": "MCP01",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  详细异常仅记录到日志文件，向调用者返回通用错误消息，避免将内部异常细节暴露给LLM Agent。"
+    }
+  ],
+  "llm": "z-ai/glm-5.1:nitro"
+}

@@ -1,0 +1,52 @@
+{
+  "readme": "# 源代码信息收集报告\n\n## 项目概述\n- **项目名称**：`database_mcp_server`\n- **项目定位**：这是一个 MCP (Model Context Protocol) Server 项目，核心功能是允许 MCP 客户端（如 VS Code）通过自然语言连接并操作多种关系型数据库（SQLite、MySQL、PostgreSQL、SQL Server），自动执行数据库查询与管理任务。\n- **技术架构**：采用适配器模式，通过统一的 `db/index.js` 接口层屏蔽底层数据库差异，分别由四个独立的适配器类实现具体数据库操作。服务端使用 MCP SDK 通过 stdio 传输协议与客户端进行通信。\n\n## 技术架构与实现\n- **编程语言**：JavaScript (ES Modules)\n- **运行环境**：Node.js\n- **核心依赖**：\n  - `@modelcontextprotocol/sdk ^1.11.0`：MCP 协议实现\n  - `sqlite3 ^5.1.7`：SQLite 驱动\n  - `mysql2 ^3.14.1`：MySQL 驱动\n  - `pg ^8.16.0`：PostgreSQL 驱动\n  - `mssql ^11.0.1`：SQL Server 驱动\n  - `zod`：随 MCP SDK 引入，用于工具参数校验\n- **通信接口设计**：\n  - **传输层**：`StdioServerTransport`（标准输入/输出），无 HTTP 接口暴露。\n  - **MCP Resources**：动态注册数据库表的 schema 资源（URI 格式如 `sqlite:///path/db/<tableName>/schema`）。\n  - **MCP Tools**：共注册 9 个工具——`read_query`、`write_query`、`create_table`、`alter_table`、`drop_table`、`export_query`、`list_tables`、`describe_table`、`append_insight`、`list_insights`。\n\n## 功能模块清单\n| 模块 | 路径 | 功能说明 | 敏感操作/备注 |\n|------|------|----------|--------------|\n| 主入口 | `index.js` | MCP Server 初始化、CLI 参数解析、工具与资源注册 | 解析并处理明文数据库凭证 |\n| 适配器工厂 | `db/adapter.js` | 根据数据库类型创建相应的适配器实例 | — |\n| 数据库接口层 | `db/index.js` | 提供统一的 `dbAll/dbRun/dbExec` 等数据库操作接口 | — |\n| SQLite 适配器 | `db/sqlite-adapter.js` | SQLite 数据库连接与具体操作实现 | 本地文件读写（`OPEN_READWRITE \\| OPEN_CREATE`） |\n| MySQL 适配器 | `db/mysql-adapter.js` | MySQL 数据库连接与具体操作实现 | 远程数据库操作 |\n| PostgreSQL 适配器 | `db/postgresql-adapter.js` | PostgreSQL 数据库连接与具体操作实现 | 远程数据库操作 |\n| SQL Server 适配器 | `db/sqlserver-adapter.js` | SQL Server 数据库连接与具体操作实现 | 远程数据库操作 |\n| 格式化工具 | `utils/formatUtils.js` | CSV 转换、成功与错误响应格式化 | — |\n\n## 安全评估\n- **访问控制与凭证安全**：无身份验证或授权机制。数据库凭证通过命令行参数明文传递，存在泄露风险（如进程列表可见）。\n- **SQL 注入风险（高）**：\n  - `describe_table` 工具在 PostgreSQL 和 SQL Server 适配器中使用字符串拼接构建查询（如 `c.TABLE_NAME = '${tableName}'`）。\n  - `drop_table` 工具使用 `DROP TABLE \"${tableName}\"`，未参数化。\n  - SQLite 适配器的 `PRAGMA table_info(${tableName})` 同样存在注入风险。\n  - `read_query` 和 `write_query` 仅通过前缀关键字检查（如 `startsWith(\"select\")`）限制操作类型，容易被注释注入等手法绕过，且未强制使用参数化查询。\n- **网络与通信安全**：\n  - SQL Server 适配器中 `trustServerCertificate` 默认设为 `true`，存在中间人攻击风险。\n  - MySQL 适配器初始化时未将配置中的 `ssl`、`connectionTimeoutMillis` 等安全与超时参数传入 `createConnection` 调用中。\n- **逻辑缺陷与兼容性隐患**：\n  - PostgreSQL 适配器的参数替换逻辑 `query.replace(/\\?/g, (_, i) => `$${i + 1}`)` 存在严重缺陷：`i` 是正则匹配的索引而非参数序号，多参数场景下替换结果将错误。\n  - `append_insight` 和 `list_insights` 工具内部使用 SQLite 特定语法（如 `sqlite_master`、`AUTOINCREMENT`），在其他数据库类型下将无法正常工作。\n\n## 开发与运维\n- **构建与启动**：无构建步骤，直接通过 `node index.js [参数]` 启动。VS Code 集成需在配置中指定命令与数据库连接参数。\n- **测试策略**：无任何实际测试。`package.json` 中 `scripts.test` 仅为占位符（`echo \"Error: no test specified\" && exit 1`）。\n- **代码风格**：无 ESLint、Prettier 等配置文件，未定义明确的代码风格指南。\n- **部署方案**：无 CI/CD 流水线或容器化配置，仅支持本地直接运行。\n\n## 附加发现\n- **日志约定**：日志统一输出到 `stderr`（使用 `console.error`），保持 `stdout` 留给 MCP stdio 通信协议使用。\n- **代码拼写错误**：主入口文件 `index.js` 中的启动函数名 `startSever` 应为 `startServer`。",
+  "score": 0,
+  "language": "JavaScript",
+  "start_time": 1777067014.1727662,
+  "end_time": 1777067237.2366028,
+  "results": [
+    {
+      "title": "SQL注入 - describe_table 工具 tableName 参数未过滤",
+      "description": "## 漏洞详情\n  **文件位置**: `db/postgresql-adapter.js` 行68, `db/sqlserver-adapter.js` 行96, `db/sqlite-adapter.js` 行64, `db/mysql-adapter.js` 行83\n  **漏洞类型**: SQL注入\n  **风险等级**: High\n\n  ### 技术分析\n  四个数据库适配器的 `getDescribeTableQuery` 方法均使用字符串拼接将 `tableName` 直接嵌入SQL语句，未做任何参数化查询或输入转义。`tableName` 来源于MCP Tool `describe_table` 的外部输入参数，完全由调用方（AI代理）控制。\n\n  PostgreSQL适配器示例（行68）：\n  ```javascript\n  getDescribeTableQuery(tableName) {\n      return `... WHERE c.table_name = '${tableName}' ...`;\n  }\n  ```\n  SQLite适配器（行64）：`return \\`PRAGMA table_info(${tableName})\\`;`\n  MySQL适配器（行83）：`return \\`DESCRIBE ${tableName};\\`;`\n\n  ### 攻击路径\n  1. 攻击者通过不可信输入诱导AI代理调用 `describe_table` 工具\n  2. 传入恶意 `tableName`，如PostgreSQL场景：`users' UNION SELECT password,1,1,1,1 FROM admin_accounts--`\n  3. 适配器拼接生成含注入代码的SQL语句\n  4. 数据库执行注入语句，返回敏感数据\n\n  ### 影响评估\n  攻击者可执行任意SQL语句，导致数据库中所有数据泄露、篡改或删除。在特定配置下还可能实现操作系统命令执行。",
+      "risk_type": "MCP05",
+      "level": "High",
+      "suggestion": "## 修复建议\n  1. 对PostgreSQL和SQL Server：使用参数化查询，将 `tableName` 作为查询参数传入\n  2. 对SQLite和MySQL：PRAGMA/DESCRIBE不支持参数化，需对 `tableName` 进行严格白名单校验：`/^[a-zA-Z0-9_]+$/`\n  3. 在 `db/index.js` 的 `getDescribeTableQuery` 调用前增加统一的输入校验层"
+    },
+    {
+      "title": "SQL注入 - drop_table 工具 tableName 参数未过滤",
+      "description": "## 漏洞详情\n  **文件位置**: `index.js` 行169\n  **漏洞类型**: SQL注入\n  **风险等级**: High\n\n  ### 技术分析\n  `drop_table` 工具中 `tableName` 通过双引号包裹后直接拼接到 `DROP TABLE` 语句中：\n  ```javascript\n  await dbExec(`DROP TABLE \"${tableName}\"`);\n  ```\n  双引号在SQL标准中是标识符引用符，攻击者可通过在tableName中包含双引号来闭合标识符引用，随后注入任意SQL语句。`confirm` 参数仅为布尔值确认，不提供安全防护。SQLite的 `db.exec()` 支持多语句执行，使注入危害更大。\n\n  ### 攻击路径\n  1. 攻击者通过MCP客户端调用 `drop_table` 工具\n  2. 传入 `tableName` 为 `\"; DROP TABLE users;--`，`confirm` 为 `true`\n  3. 拼接生成SQL：`DROP TABLE \"\"; DROP TABLE users;--\"`\n  4. 在SQLite适配器中，`db.exec()` 直接执行多语句，`users` 表被删除\n\n  ### 影响评估\n  攻击者可删除数据库中任意表，造成不可逆的数据丢失。在支持多语句执行的适配器中可执行任意SQL操作。",
+      "risk_type": "MCP05",
+      "level": "High",
+      "suggestion": "## 修复建议\n  1. 对 `tableName` 进行严格白名单校验：`if (!/^[a-zA-Z0-9_]+$/.test(tableName)) throw new Error(\"Invalid table name\");`\n  2. 在执行前验证表是否存在于当前数据库的表列表中\n  3. 使用各数据库驱动的参数化标识符引用机制"
+    },
+    {
+      "title": "SQL注入绕过 - read_query/write_query 前缀检查可被多语句注入绕过",
+      "description": "## 漏洞详情\n  **文件位置**: `index.js` 行104-108（read_query）, `index.js` 行120-126（write_query）\n  **漏洞类型**: SQL注入绕过\n  **风险等级**: High\n\n  ### 技术分析\n  `read_query` 仅检查查询是否以 \"select\" 开头，`write_query` 仅检查是否以 \"insert\"/\"update\"/\"delete\" 开头。这种简单前缀检查可被多语句注入绕过：\n  ```javascript\n  // read_query 检查\n  if (!query.trim().toLowerCase().startsWith(\"select\")) {\n      throw new Error(\"Only SELECT queries are allowed\");\n  }\n  ```\n  攻击者可构造 `SELECT 1; DROP TABLE users;`，前缀检查通过后，SQLite的 `db.all()` 会执行多语句。\n\n  ### 攻击路径\n  1. 攻击者调用 `read_query` 工具，传入 `SELECT 1; DROP TABLE users;`\n  2. 前缀检查 `startsWith(\"select\")` 通过\n  3. 在SQLite适配器中，`db.all()` 执行多语句，第一条返回结果，第二条删除表\n\n  ### 影响评估\n  攻击者可绕过查询类型限制，通过只读工具执行DDL或破坏性DML操作。在SQLite适配器中可实现任意SQL执行。",
+      "risk_type": "MCP05",
+      "level": "High",
+      "suggestion": "## 修复建议\n  1. 在数据库驱动层禁用多语句执行：SQLite使用 `sqlite3.prepare()` 替代 `db.all()`\n  2. 使用SQL解析库对查询进行AST级别验证，确认查询类型\n  3. 对 `read_query` 使用只读数据库连接\n  4. 拒绝包含分号的查询"
+    },
+    {
+      "title": "SQL注入 - Resource URI 路径中 tableName 未过滤",
+      "description": "## 漏洞详情\n  **文件位置**: `index.js` 行93-108\n  **漏洞类型**: SQL注入\n  **风险等级**: High\n\n  ### 技术分析\n  MCP Resource的URI路径中提取的 `tableName` 未经任何校验直接传入 `getDescribeTableQuery`：\n  ```javascript\n  const pathComponents = resourceUrl.pathname.split(\"/\");\n  const schema = pathComponents.pop();\n  const tableName = pathComponents.pop();\n  const query = getDescribeTableQuery(tableName);\n  const result = await dbAll(query);\n  ```\n  Resource URI由MCP客户端构造，攻击者完全可控。URI路径中的特殊字符（单引号`%27`、双引号`%22`、分号`%3B`）均可通过URL编码绕过。\n\n  ### 攻击路径\n  1. 攻击者构造Resource URI：`sqlite:///path/db/users'OR'1'='1/schema`\n  2. 服务端解析URI，`tableName` 得到 `users'OR'1'='1`\n  3. 恶意tableName传入适配器，SQL注入成功\n\n  ### 影响评估\n  攻击者可通过Resource URI接口执行任意SQL注入攻击，导致数据泄露、篡改或删除。",
+      "risk_type": "MCP05",
+      "level": "High",
+      "suggestion": "## 修复建议\n  1. 对从URI提取的 `tableName` 进行严格白名单校验：`/^[a-zA-Z0-9_]+$/`\n  2. 在调用 `getDescribeTableQuery` 前验证表名是否在已知表列表中\n  3. 将校验逻辑统一放在 `db/index.js` 中，确保所有调用路径都经过校验"
+    },
+    {
+      "title": "SQL Server trustServerCertificate 默认为 true 导致中间人攻击风险",
+      "description": "## 漏洞详情\n  **文件位置**: `db/sqlserver-adapter.js` 行10-17\n  **漏洞类型**: 认证验证不足\n  **风险等级**: Medium\n\n  ### 技术分析\n  SQL Server适配器构造连接配置时，将 `trustServerCertificate` 默认设为 `true`：\n  ```javascript\n  this.config = {\n      options: {\n          trustServerCertificate: connectionInfo.trustServerCertificate ?? true,\n          ...connectionInfo.options\n      }\n  };\n  ```\n  当用户未显式传入该参数时，`??` 运算符使其默认为 `true`，静默禁用了TLS证书验证，使中间人攻击者可使用自签名证书拦截通信。\n\n  ### 攻击路径\n  1. 攻击者位于MCP Server与SQL Server之间的网络路径上\n  2. 由于证书验证被跳过，攻击者实施ARP欺骗或DNS劫持\n  3. 使用自签名证书与MCP Server建立TLS连接\n  4. 解密并读取所有数据库通信内容\n\n  ### 影响评估\n  中间人攻击者可截获SQL Server通信流量，获取查询内容、返回数据和认证凭据，还可篡改传输中的数据。",
+      "risk_type": "MCP07",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  1. 将默认值改为 `false`：`trustServerCertificate: connectionInfo.trustServerCertificate ?? false`\n  2. 在文档中明确说明此选项的安全影响\n  3. 当 `trustServerCertificate` 为 `true` 时，在日志中输出安全警告"
+    },
+    {
+      "title": "MySQL适配器静默忽略SSL配置导致通信明文传输",
+      "description": "## 漏洞详情\n  **文件位置**: `db/mysql-adapter.js` 行38-44\n  **漏洞类型**: 认证与加密配置失效\n  **风险等级**: Medium\n\n  ### 技术分析\n  构造函数中将 `ssl` 和 `connectionTimeoutMillis` 存储在 `this.config` 中，但 `init()` 方法调用 `mysql.createConnection` 时仅传入了5个参数，安全配置被完全忽略：\n  ```javascript\n  // 构造函数存储了ssl\n  this.config = { ssl: connectionInfo.ssl, ... };\n  // init() 忽略了ssl\n  this.client = mysql.createConnection({\n      host: this.config.host, user: this.config.user,\n      password: this.config.password, database: this.config.database,\n      port: this.config.port,\n  });\n  ```\n  用户通过CLI `--ssl true` 启用SSL加密，期望通信加密，但实际以明文方式建立连接，且无任何警告。\n\n  ### 攻击路径\n  1. 用户配置 `--ssl true` 启用MySQL SSL加密连接\n  2. 配置被存入 `this.config.ssl` 但未传入 `createConnection`\n  3. MySQL连接以明文方式建立\n  4. 网络嗅探者捕获3306端口流量，获取凭据和敏感数据\n\n  ### 影响评估\n  数据库凭据和所有查询数据在网络上以明文传输，可被网络窃听者截获。用户的安全期望被违背且无法感知。",
+      "risk_type": "MCP07",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  1. 在 `createConnection` 调用中包含所有配置项：`ssl: this.config.ssl, connectTimeout: this.config.connectionTimeoutMillis`\n  2. 当SSL配置被忽略时，在日志中输出警告信息\n  3. 在生产环境中，当SSL未启用时输出安全警告"
+    }
+  ],
+  "llm": "z-ai/glm-5.1:nitro"
+}

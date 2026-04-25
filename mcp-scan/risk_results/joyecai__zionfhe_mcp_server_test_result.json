@@ -1,0 +1,31 @@
+{
+  "readme": "# Zionfhe MCP Server 信息收集报告\n\n## 1. 项目概述\n\n- **项目名称**：zionfhe_mcp_server\n- **项目定位**：基于新型同态加密技术 ZIONFHE 的 MCP Server 实现，旨在为 AI 客户端提供安全计算能力（FHE 加密、解密及密文代码执行）。\n- **目标用户**：需要在密文状态下进行数据计算的开发者及 AI 应用。\n- **许可证**：Apache-2.0（版权方：ZionFHE.ai）\n\n## 2. 技术架构\n\n- **编程语言**：Python (≥3.11)\n- **核心框架**：`mcp[cli]>=1.6.0` (FastMCP)\n- **HTTP客户端**：`httpx` (异步)\n- **包管理工具**：`uv`\n- **通信协议**：对外通过 SSE (Server-Sent Events) 模式提供服务，默认监听端口 8000；对内通过 HTTP 异步请求转发至后端 FHE 计算服务器。\n- **架构模式**：作为中间层代理，接收客户端请求并转发至后端 FHE 计算服务器处理，自身不进行持久化存储或直接计算。\n\n## 3. 功能模块（MCP Tools）\n\n项目提供 5 个核心 MCP Tool，均通过异步方式与后端 API 交互：\n\n| 工具名称 | 功能描述 | 后端 API 端点 | 核心参数 |\n|---|---|---|---|\n| `fhe_code_execute` | 在 FHE 计算服务器上执行代码 | `/api/fhe_code_execu` | `code`, `file_url` (可选), `dependencies` (可选) |\n| `fhe_encrypt` | 加密标量或数组数据 | `/api/encrypt` | `data` |\n| `fhe_encrypt_df` | 加密 DataFrame 类型数据 | `/api/encrypt_df` | `data`, `columns`, `index` |\n| `fhe_decrypt` | 解密加密数据 | `/api/decrypt` | `encrypted_data` |\n| `fhe_decrypt_df` | 解密加密的 DataFrame 数据 | `/api/decrypt_df` | `encrypted_data`, `columns`, `index` |\n\n## 4. 构建与部署\n\n### 4.1 环境准备\n- **依赖安装**：需先安装包管理工具 `uv` (`pip install uv`)，随后使用 `uv sync` 安装项目依赖。\n- **环境变量**：必须创建 `.env` 文件并配置以下环境变量：\n  - `ZIONFHE_APIKEY`：用于后端服务器身份验证的 API Key（需联系开发者获取）。\n  - `COMPUTE_SERVER_URL`：后端 FHE 计算服务器的 URL 地址。\n\n### 4.2 启动命令\n```bash\nuv run --env-file .env main.py\n```\n\n## 5. 安全评估\n\n### 5.1 认证机制\n- 依赖环境变量 `ZIONFHE_APIKEY` 进行身份验证，API Key 通过 HTTP 请求头 (`X-API-Key`) 传递至后端服务器，本地无独立认证机制。\n\n### 5.2 潜在风险\n1. **远程代码执行 (RCE)**：`fhe_code_execute` 工具允许执行任意代码，安全性完全依赖后端服务器的沙箱隔离能力，若隔离不当将存在极高风险。\n2. **异常处理宽泛**：`make_request` 函数使用 `except Exception` 捕获所有异常，可能吞没关键的安全或网络错误信息。\n3. **KeyError 风险**：`fhe_encrypt_df` 和 `fhe_decrypt_df` 函数中直接访问 `result[\"error\"]`，未做键存在性检查，若后端返回异常格式将导致服务崩溃。\n4. **凭证泄露**：API Key 和后端 URL 均从环境变量读取，若 `.env` 文件权限配置不当可能导致凭证泄露。\n5. **通信安全**：与后端 `COMPUTE_SERVER_URL` 的通信未显式配置 TLS 验证选项。\n\n## 6. 代码质量与维护\n\n- **代码架构**：单文件架构 (`main.py`)，结构极简，无模块化拆分。\n- **测试覆盖**：无任何测试文件、测试框架或测试命令。\n- **CI/CD**：无相关配置。\n- **代码风格**：无 Linter 或 Formatter 配置。\n\n### 6.1 其他发现\n1. **API 路径疑似拼写错误**：`fhe_code_execute` 对应的后端 API 路径为 `/api/fhe_code_execu`，缺少字母 `t`。\n2. **调试代码残留**：`fhe_encrypt_df` 函数中存在调试用 `print(result)` 语句。\n3. **历史代码残留**：`main.py` 末尾有被注释的 `stdio` 模式和 `uvicorn` 启动代码，表明项目曾支持或考虑过多种传输及部署模式。",
+  "score": 0,
+  "language": "Python",
+  "start_time": 1777067136.6448534,
+  "end_time": 1777067345.0129554,
+  "results": [
+    {
+      "title": "未授权远程代码执行代理",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/joyecai__zionfhe_mcp_server_test/main.py`，行22-39\n  **漏洞类型**: 命令注入与执行\n  **风险等级**: Critical\n\n  ### 技术分析\n  MCP Server 通过 SSE 模式对外暴露 `fhe_code_execute` 工具，且无任何客户端认证机制。`code` 参数无过滤、沙箱或白名单限制，直接通过 `make_request` 转发至后端 FHE 计算服务器执行。MCP Server 作为无认证代理层，将后端内部服务的代码执行能力暴露至整个网络。\n\n  ### 攻击路径\n  1. 攻击者通过网络连接 MCP Server 的 SSE 端口\n  2. 调用 `fhe_code_execute` 工具，传入恶意 `code` 参数（如 `import os; os.system(\"whoami\")`）\n  3. MCP Server 将恶意代码原样转发至后端 FHE 计算服务器\n  4. 后端服务器执行恶意代码，返回结果\n  5. 攻击者获得后端服务器任意命令执行能力\n\n  ### 影响评估\n  远程代码执行，可完全控制后端 FHE 计算服务器，获取所有数据（含FHE密钥、加密数据）及服务器资源，可横向移动至同网络其他服务。",
+      "risk_type": "MCP05",
+      "level": "Critical",
+      "suggestion": "## 修复建议\n  1. 在 MCP Server 层增加客户端认证机制（如 API Key 或 Token）\n  2. 对 `code` 参数实施白名单校验，仅允许安全子集的代码执行\n  3. 限制 MCP Server 的网络监听地址，避免暴露到不可信网络\n  4. 在后端服务器实施严格的沙箱隔离和资源限制"
+    },
+    {
+      "title": "SSRF 通过 file_url 参数",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/joyecai__zionfhe_mcp_server_test/main.py`，行30-33\n  **漏洞类型**: 服务端请求伪造 (SSRF)\n  **风险等级**: High\n\n  ### 技术分析\n  `fhe_code_execute` 工具的 `file_url` 参数接收后直接放入请求数据转发至后端服务器，无任何 URL 格式验证、协议限制或域名白名单。后端服务器将根据该 URL 发起 HTTP 请求下载文件，攻击者可指定内网地址或云元数据地址，利用后端服务器作为跳板访问内部服务。\n\n  ### 攻击路径\n  1. 攻击者连接 MCP Server 的 SSE 端口\n  2. 调用 `fhe_code_execute` 工具，传入 `file_url=\"http://169.254.169.254/latest/meta-data/iam/security-credentials/\"`\n  3. MCP Server 将该 URL 原样转发至后端 FHE 服务器\n  4. 后端服务器向云元数据服务发起请求，获取 IAM 凭据\n  5. 攻击者通过返回结果获取云凭据，进一步横向移动\n\n  ### 影响评估\n  内网服务探测、云凭据窃取、任意内网服务访问。可窃取高价值凭据实现横向移动。",
+      "risk_type": "CWE-918",
+      "level": "High",
+      "suggestion": "## 修复建议\n  1. 对 `file_url` 参数实施严格的 URL 白名单校验，仅允许可信域名\n  2. 禁止内网保留地址段（如 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.169.254`）\n  3. 仅允许 HTTPS 协议，拒绝 `file://`、`gopher://` 等危险协议\n  4. 在后端服务器出站请求中实施网络策略限制"
+    },
+    {
+      "title": "敏感数据通过日志泄露",
+      "description": "## 漏洞详情\n  **文件位置**: `/data/mcp_server/joyecai__zionfhe_mcp_server_test/main.py`，行57\n  **漏洞类型**: 敏感信息插入日志文件\n  **风险等级**: Medium\n\n  ### 技术分析\n  `fhe_encrypt_df` 函数中残留调试语句 `print(result)`，将后端完整响应输出到 stdout。响应中包含 `cipherData`（加密后的数据）、`columns`（列名）和 `index`（索引名）等敏感信息。在 SSE 模式部署下，stdout 输出通常会被写入服务器日志或被进程管理器收集。若日志被未授权访问，敏感加密数据将泄露，直接破坏 FHE 加密的安全模型。\n\n  ### 攻击路径\n  1. 正常用户通过 SSE 接口调用 `fhe_encrypt_df` 加密 DataFrame 数据\n  2. `print(result)` 将完整响应（含 cipherData）写入 stdout/日志\n  3. 攻击者通过日志文件权限配置不当、日志收集系统被攻破或容器日志泄露等途径获取日志\n  4. 攻击者获取加密数据，破坏 FHE 安全模型的机密性保证\n\n  ### 影响评估\n  所有经过 `fhe_encrypt_df` 处理的加密数据均会泄露到日志中，破坏 FHE 安全模型的机密性保证。",
+      "risk_type": "CWE-532",
+      "level": "Medium",
+      "suggestion": "## 修复建议\n  1. 立即移除 `print(result)` 调试语句\n  2. 如需日志记录，应对敏感字段（如 `cipherData`）进行脱敏处理\n  3. 引入结构化日志框架（如 Python `logging` 模块），替代 `print` 语句\n  4. 配置日志级别和输出目标，确保生产环境不输出 DEBUG 级别日志"
+    }
+  ],
+  "llm": "z-ai/glm-5.1:nitro"
+}
